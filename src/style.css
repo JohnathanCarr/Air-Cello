@@ -51,3 +51,67 @@ select {
   margin: 0;
   text-align: center;
 }
+
+#view.sampling {
+  cursor: crosshair;
+}
+
+#bow {
+  position: fixed;
+  left: 12px;
+  bottom: 12px;
+  display: grid;
+  gap: 8px;
+  width: 260px;
+  padding: 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 70%);
+}
+
+#bow p {
+  margin: 0;
+}
+
+#angle {
+  font-size: 48px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+#tracking.lost {
+  color: #ff8a80;
+  font-weight: 600;
+}
+
+.tape {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.tape button {
+  margin-left: auto;
+}
+
+.swatch {
+  width: 24px;
+  height: 24px;
+  border: 3px solid;
+  border-radius: 50%;
+}
+
+#color-warning {
+  color: #ffd180;
+}
+
+#prompt {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 80%);
+  transform: translateX(-50%);
+  pointer-events: none;
+}

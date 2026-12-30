@@ -1,7 +1,10 @@
 import { config } from "./config";
 
-/** Opens a camera. Without a deviceId, the browser picks one. */
-export async function openCamera(deviceId?: string): Promise<MediaStream> {
+/**
+ * Opens a camera. Without a deviceId, the browser picks one.
+ * With `orAny`, a missing camera is replaced by one the browser picks.
+ */
+export async function openCamera(deviceId?: string, orAny = false): Promise<MediaStream> {
   if (!navigator.mediaDevices) {
     throw new Error("The camera needs localhost or HTTPS.");
   }
@@ -21,7 +24,12 @@ export async function openCamera(deviceId?: string): Promise<MediaStream> {
     return await open({ ideal: idealFps, min: minFps });
   } catch (error) {
     if (errorName(error) !== "OverconstrainedError") throw error;
-    return open({ ideal: idealFps });
+  }
+  try {
+    return await open({ ideal: idealFps });
+  } catch (error) {
+    if (!orAny || !deviceId || errorName(error) !== "OverconstrainedError") throw error;
+    return openCamera();
   }
 }
 

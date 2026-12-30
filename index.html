@@ -17,6 +17,23 @@
       </label>
     </div>
     <output id="stats" hidden></output>
+    <section id="bow" hidden>
+      <output id="angle"></output>
+      <p id="tracking"></p>
+      <div class="tape">
+        <span class="swatch" id="hand-swatch"></span>
+        Hand end
+        <button id="hand-sample" type="button"></button>
+      </div>
+      <div class="tape">
+        <span class="swatch" id="far-swatch"></span>
+        Far end
+        <button id="far-sample" type="button"></button>
+      </div>
+      <label><input id="show-matches" type="checkbox" /> Show matching pixels</label>
+      <p id="color-warning" hidden></p>
+    </section>
+    <p id="prompt" role="status" hidden></p>
     <p id="message" role="status"></p>
     <script type="module" src="/src/main.ts"></script>
   </body>
