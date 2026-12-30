@@ -4,12 +4,18 @@ export interface Point {
 }
 
 /**
- * Angle from the hand-end tape to the far-end tape, in degrees, in unmirrored camera coordinates.
- * 0 is level with the far end toward the player's left. Raising the far end makes it positive.
+ * Angle of the line from one point to another, in degrees, in unmirrored camera coordinates.
+ * 0 is level and points to the player's left. It grows as the second point rises.
  */
-export function bowAngle(hand: Point, far: Point): number {
+export function lineAngle(from: Point, to: Point): number {
   // Image y points down, so flip it.
-  return (Math.atan2(hand.y - far.y, far.x - hand.x) * 180) / Math.PI;
+  return (Math.atan2(from.y - to.y, to.x - from.x) * 180) / Math.PI;
+}
+
+/** The point at a distance from the start, in the direction given by lineAngle. */
+export function pointAlong(from: Point, angle: number, distance: number): Point {
+  const radians = (angle * Math.PI) / 180;
+  return { x: from.x + Math.cos(radians) * distance, y: from.y - Math.sin(radians) * distance };
 }
 
 /** Adds full turns so the angle lands within 180 degrees of the reference. */

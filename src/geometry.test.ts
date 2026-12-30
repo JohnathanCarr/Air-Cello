@@ -1,23 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { bowAngle, normalizeAngle, pageToImage, unwrapAngle } from "./geometry";
+import { lineAngle, normalizeAngle, pageToImage, pointAlong, unwrapAngle } from "./geometry";
 
-describe("bowAngle", () => {
-  const hand = { x: 100, y: 100 };
+describe("lineAngle", () => {
+  const from = { x: 100, y: 100 };
 
-  it("is 0 when the stick is level and points to the player's left", () => {
-    expect(bowAngle(hand, { x: 200, y: 100 })).toBeCloseTo(0);
+  it("is 0 when level and pointing to the player's left", () => {
+    expect(lineAngle(from, { x: 200, y: 100 })).toBeCloseTo(0);
   });
-  it("is positive when the far end is higher", () => {
-    expect(bowAngle(hand, { x: 200, y: 0 })).toBeCloseTo(45);
+  it("is positive when the second point is higher, negative when lower", () => {
+    expect(lineAngle(from, { x: 200, y: 0 })).toBeCloseTo(45);
+    expect(lineAngle(from, { x: 200, y: 200 })).toBeCloseTo(-45);
   });
-  it("is negative when the far end is lower", () => {
-    expect(bowAngle(hand, { x: 200, y: 200 })).toBeCloseTo(-45);
+  it("depends only on direction, not on distance", () => {
+    expect(lineAngle(from, { x: 130, y: 90 })).toBeCloseTo(lineAngle(from, { x: 400, y: 0 }));
   });
-  it("runs from hand to far, so swapping the ends turns it around", () => {
-    expect(Math.abs(bowAngle({ x: 200, y: 100 }, hand))).toBeCloseTo(180);
-  });
-  it("depends only on direction, not on tape distance", () => {
-    expect(bowAngle(hand, { x: 130, y: 90 })).toBeCloseTo(bowAngle(hand, { x: 400, y: 0 }));
+});
+
+describe("pointAlong", () => {
+  it("goes the given distance in the direction lineAngle measures", () => {
+    const from = { x: 0.3, y: 0.4 };
+    const to = pointAlong(from, 30, 0.5);
+    expect(lineAngle(from, to)).toBeCloseTo(30);
+    expect(Math.hypot(to.x - from.x, to.y - from.y)).toBeCloseTo(0.5);
   });
 });
 

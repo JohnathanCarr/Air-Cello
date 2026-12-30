@@ -1,6 +1,6 @@
 # Air Cello
 
-A browser app that lets a seated player bow a virtual cello in front of a webcam. Four cello strings appear at a fixed place in front of the player. The player holds a short stick as the bow. The app draws a full-length bow line from the stick, and the bow's angle decides which open string sounds.
+A browser app that lets a seated player bow a virtual cello in front of a webcam. Four cello strings appear at a fixed place in front of the player. The app follows the player's right hand and draws a full-length bow line from it through a fixed contact point on the strings. The bow's angle decides which open string sounds.
 
 The user is a cellist. Trust their judgment on how the instrument should look, feel and sound, and ask them when playing technique matters.
 
@@ -19,7 +19,7 @@ The user is a cellist. Trust their judgment on how the instrument should look, f
 
 In:
 - Cello strings locked in place, each its own color
-- Bow line extended from a held stick
+- Bow line from the right hand through a contact point
 - Four open strings chosen by bow angle
 - Volume from bow speed
 
@@ -32,18 +32,16 @@ Out (do not build or prepare for these unless asked):
 - Vite, TypeScript, no UI framework
 - Canvas 2D for drawing
 - Web Audio for sound
+- `@mediapipe/tasks-vision` Hand Landmarker for the bow hand, on every frame
 - `@mediapipe/tasks-vision` Pose Landmarker, used only during cello placement
 - Vitest for the pure math (angle, zones, scale, bow speed)
-- Everything runs in the browser. Video never leaves the device.
+- Everything runs in the browser. Video never leaves the device. The hand model (about 8 MB) is fetched from Google at startup, and MediaPipe sends Google usage and performance metrics, but no video.
 - Chrome on macOS is the main target. The camera needs `localhost` or HTTPS.
 
 ## Measurements
 
 | Item | Value |
 |---|---|
-| Distance between tape centers on the stick | **TODO: ___ mm (user measures this)** |
-| Tape at the hand end | **TODO: color** |
-| Tape at the far end | **TODO: color** |
 | String length, bridge to nut | 690 mm |
 | Outer strings apart, at the nut | 22 mm |
 | Outer strings apart, at the bridge | 47 mm |
@@ -56,7 +54,9 @@ At true scale, neighboring strings are only about 4 px apart at the nut on a 720
 
 - Do all tracking math in unmirrored camera coordinates. Mirror only when drawing.
 - In the mirrored view, the strings run **A, D, G, C from left to right**. C is on the player's right, the bow-arm side. Confirm this with the user on screen.
-- Bow angle runs from the hand-end tape to the far-end tape.
+- Tracking positions are in image widths on both axes, so angles are not stretched by the shape of the image.
+- Bow angle runs from the hand point to the contact point. 0 is level and points to the player's left. Raising the contact end makes it positive.
+- Hand Landmarker's "Left" and "Right" mean the player's own hands only if the image is unmirrored. A mirrored image swaps them.
 
 ## Known problem: the bow angle looks smaller than it is
 
@@ -72,15 +72,15 @@ So:
 ## How it works
 
 Setup, once:
-1. The user clicks each piece of tape in the video to sample its color.
-2. The user holds the stick flat to the camera, at the distance where the strings will be. Scale = pixels between tape centers / the measured mm.
+1. The user clicks the video once to set the contact point, where the bow crosses the strings. It is remembered after a reload.
+2. Set the scale in px per mm. The tape used to give this, so **stage 2 needs a new way to measure it: decide with the user**. Until then, bow length is a rough slider.
 3. Pose Landmarker finds shoulders and knees. Place the cello, let the user nudge it, lock it, then stop pose tracking.
 4. The user holds the bow on A, D, G and C for about one second each. Store the median angle of each.
 
 Every camera frame:
-1. Grab a downscaled frame (start: 480 px wide).
-2. Find both tape colors and their centers.
-3. Compute angle and position. Smooth with a One Euro filter.
+1. Find the hands with Hand Landmarker and pick the right one.
+2. Hand point = average of the wrist and the four finger knuckles. Smooth it with a One Euro filter.
+3. Compute the angle from the hand point through the contact point.
 4. Pick the string from the angle.
 5. Compute bow speed.
 6. Draw, and update the sound.
@@ -88,8 +88,11 @@ Every camera frame:
 ### Tracking details
 - Use `requestVideoFrameCallback`, with a fallback to `requestAnimationFrame`.
 - Ask the camera for 60 fps ideal and 24 fps minimum. Some webcams otherwise choose an HD mode at 10 fps. Fall back if the camera refuses.
-- Match color in HSV. Ignore blobs that are too small. Prefer blobs near the last known position.
-- If a tape is lost, hold the last value briefly (start: 150 ms), then mark the bow as lost and fade the sound.
+- Look for two hands, so the left one can be recognized and ignored. Label both on screen.
+- If two hands are labeled right, use the one nearest the last position.
+- If the hand is lost, hold the last position briefly (start: 150 ms), then mark the bow as lost and fade the sound.
+- When the hand is very close to the contact point (start: 0.08 image widths), hold the last angle. Up close, a tiny movement swings the line a long way.
+- Stage 1 also shows the angle of the knuckle line, pinky to index so it points the same way as the bow. It gets the same smoothing, so the user can compare which is steadier. Keep only the better one afterwards.
 
 ### Picking the string
 - The cutoffs are the midpoints between neighboring calibrated angles.
@@ -103,8 +106,8 @@ Every camera frame:
 - Once locked, the cello never follows the body.
 
 ### Bow line and speed
-- The line starts at the hand-end tape and runs 715 mm (scaled) toward the far-end tape.
-- Speed is the stick's movement along its own direction, in mm/s. Movement across it does not count.
+- The line starts at the hand point and runs 715 mm (scaled) through the contact point.
+- Speed is the hand's movement along the bow line, in mm/s. Movement across it does not count.
 - Start: silent below 30 mm/s, full volume at 800 mm/s.
 - Sound plays only while the bow line crosses the strings in the bowing area above the bridge.
 
@@ -120,7 +123,7 @@ Every camera frame:
 **0. Setup.** Vite project, webcam on a canvas, mirrored view, fps counter.
 Pass: smooth video on localhost.
 
-**1. Bow test.** Click-to-sample tape colors, stick tracking, live angle readout, four-string calibration, on-screen string name.
+**1. Bow test.** Click-to-set contact point, right-hand tracking, live angle readout, four-string calibration, on-screen string name.
 Also build:
 - A string call test: the app calls 40 random strings, gives two seconds each, and scores them.
 - A replay mode that runs the tracker on a recorded video file, so tuning is repeatable.
@@ -141,10 +144,13 @@ Pass: someone else can open the link and play.
 
 ## If stage 1 fails
 
-Report the measured angle for each string and how much each one wobbles. Then try these in order, one at a time:
+Tape tracking was tried first (branch `stage-1-bow-test`) and dropped: on the user's webcam the tapes got lost even during slow angle changes.
+
+If hand tracking fails too, report the measured angle for each string and how much each one wobbles. Then try these in order, one at a time:
 1. Lower the camera and tilt it up. Improve the lighting, since dim light means more motion blur.
 2. Pick the string by hand height instead of bow angle.
-3. Use a phone as the bow and read its motion sensors.
+3. Use the knuckle-line angle, if the comparison showed it is steadier.
+4. Use a phone as the bow and read its motion sensors.
 
 Stages 2 to 5 stay mostly the same with any of these.
 
@@ -158,6 +164,7 @@ Reference only. These have no license, so read for ideas and write our own code.
 - LivePlay: https://github.com/paras-gd/liveplay (`src/instruments/violin/bow.js` for speed to volume, `src/audio/sustain.js` for looping)
 
 Docs:
+- Hand Landmarker for web: https://developers.google.com/edge/mediapipe/solutions/vision/hand_landmarker/web_js
 - Pose Landmarker for web: https://developers.google.com/edge/mediapipe/solutions/vision/pose_landmarker/web_js
 - One Euro tuning: https://cristal.univ-lille.fr/~casiez/1euro
 

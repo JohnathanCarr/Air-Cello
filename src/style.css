@@ -52,7 +52,7 @@ select {
   text-align: center;
 }
 
-#view.sampling {
+#view.picking {
   cursor: crosshair;
 }
 
@@ -62,7 +62,7 @@ select {
   bottom: 12px;
   display: grid;
   gap: 8px;
-  width: 260px;
+  width: 280px;
   padding: 12px;
   border-radius: 8px;
   background: rgb(0 0 0 / 70%);
@@ -72,10 +72,28 @@ select {
   margin: 0;
 }
 
-#angle {
-  font-size: 48px;
-  line-height: 1;
+.reading {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+}
+
+.reading .angle {
+  grid-row: span 2;
+  font-size: 40px;
+  line-height: 1.1;
   font-variant-numeric: tabular-nums;
+}
+
+.reading .wobble {
+  min-height: 1.4em;
+  font-size: 14px;
+  color: #bbb;
+  font-variant-numeric: tabular-nums;
+}
+
+#bow label {
+  display: grid;
 }
 
 #tracking.lost {
@@ -83,31 +101,12 @@ select {
   font-weight: 600;
 }
 
-.tape {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.tape button {
-  margin-left: auto;
-}
-
-.swatch {
-  width: 24px;
-  height: 24px;
-  border: 3px solid;
-  border-radius: 50%;
-}
-
-#color-warning {
-  color: #ffd180;
-}
-
 #prompt {
   position: fixed;
   top: 64px;
   left: 50%;
+  width: max-content;
+  max-width: 90vw;
   margin: 0;
   padding: 8px 16px;
   border-radius: 8px;

@@ -1,10 +1,11 @@
+import type { HandLandmarker } from "@mediapipe/tasks-vision";
+import { BowTracker, WobbleMeter, type Hand } from "./bow-tracker";
 import { describeCameraError, listCameras, openCamera, stopCamera } from "./camera";
-import { colorDistance, isGray, rgbToHsv, sampleColor } from "./color";
 import { config } from "./config";
 import { pageToImage } from "./geometry";
-import { drawBow, drawMatches, markerCss } from "./overlay";
+import { findHands, loadHandLandmarker } from "./hand-landmarker";
+import { drawOverlay } from "./overlay";
 import { loadSettings, saveSettings } from "./settings";
-import { BowTracker, tapeNames, type TapeName } from "./tracker";
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -15,24 +16,15 @@ const cameraSelect = element<HTMLSelectElement>("camera");
 const stats = element<HTMLOutputElement>("stats");
 const message = element<HTMLParagraphElement>("message");
 const bowPanel = element("bow");
-const angleOutput = element<HTMLOutputElement>("angle");
+const bowAngleText = element("bow-angle");
+const bowWobbleText = element("bow-wobble");
+const knuckleAngleText = element("knuckle-angle");
+const knuckleWobbleText = element("knuckle-wobble");
 const trackingText = element<HTMLParagraphElement>("tracking");
-const showMatches = element<HTMLInputElement>("show-matches");
-const colorWarning = element<HTMLParagraphElement>("color-warning");
+const contactButton = element<HTMLButtonElement>("set-contact");
+const lengthSlider = element<HTMLInputElement>("bow-length");
 const prompt = element<HTMLParagraphElement>("prompt");
-const swatches: Record<TapeName, HTMLElement> = {
-  hand: element("hand-swatch"),
-  far: element("far-swatch"),
-};
-const sampleButtons: Record<TapeName, HTMLButtonElement> = {
-  hand: element("hand-sample"),
-  far: element("far-sample"),
-};
 const ctx = canvas.getContext("2d")!;
-
-// Never shown. Holds the shrunken, unmirrored frame that the tracker reads.
-const frameCanvas = document.createElement("canvas");
-const frameCtx = frameCanvas.getContext("2d", { willReadFrequently: true })!;
 
 // Never shown. Holds the unmirrored camera image.
 const video = document.createElement("video");
@@ -44,12 +36,14 @@ let stream: MediaStream | null = null;
 let startCount = 0;
 let frameTimes: number[] = [];
 
-const tapeTitle: Record<TapeName, string> = { hand: "hand-end", far: "far-end" };
 const settings = loadSettings();
 const tracker = new BowTracker();
-let lastFrame: ImageData | null = null;
-// The tape the next click on the video samples.
-let sampling: TapeName | null = null;
+const bowWobble = new WobbleMeter();
+const knuckleWobble = new WobbleMeter();
+let landmarker: HandLandmarker | null = null;
+let modelState: "unloaded" | "loading" | "ready" | "failed" = "unloaded";
+// While true, the next click on the video sets the contact point.
+let settingContact = false;
 
 /** With `orAny`, falls back to any camera when that one is not available. */
 async function start(deviceId?: string, orAny = false): Promise<void> {
@@ -57,6 +51,7 @@ async function start(deviceId?: string, orAny = false): Promise<void> {
   stop();
   startButton.hidden = true;
   message.textContent = "Starting camera...";
+  void loadModel();
 
   try {
     const opened = await openCamera(deviceId, orAny);
@@ -76,7 +71,7 @@ async function start(deviceId?: string, orAny = false): Promise<void> {
     message.textContent = "";
     stats.hidden = false;
     bowPanel.hidden = false;
-    setSampling(nextUnsampled());
+    setSettingContact(!settings.contact);
     await refreshCameraList();
   } catch (error) {
     if (thisStart === startCount) fail(describeCameraError(error));
@@ -90,8 +85,7 @@ function stop(): void {
   frameTimes = [];
   stats.hidden = true;
   bowPanel.hidden = true;
-  setSampling(null);
-  lastFrame = null;
+  setSettingContact(false);
   tracker.reset();
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
@@ -121,87 +115,83 @@ function onFrame(): void {
   if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
+    applyContact();
   }
-  lastFrame = grabFrame();
-  tracker.update(lastFrame, now);
+  let hands: Hand[] = [];
+  if (landmarker) {
+    hands = findHands(landmarker, video, now);
+    tracker.update(hands, now);
+  }
 
   // Mirror the drawing only. The video itself stays unmirrored.
   ctx.setTransform(-1, 0, 0, 1, canvas.width, 0);
   ctx.drawImage(video, 0, 0);
-  if (showMatches.checked) drawMatches(ctx, tracker.labels, lastFrame);
-  drawBow(ctx, tracker, lastFrame);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  updateReadout();
+  drawOverlay(ctx, tracker, hands, settings.bowLength);
+  updateReadout(now);
 }
 
-function grabFrame(): ImageData {
-  const width = config.tracking.frameWidth;
-  const height = Math.round((width * video.videoHeight) / video.videoWidth);
-  if (frameCanvas.width !== width || frameCanvas.height !== height) {
-    frameCanvas.width = width;
-    frameCanvas.height = height;
+async function loadModel(): Promise<void> {
+  if (modelState === "loading" || modelState === "ready") return;
+  modelState = "loading";
+  try {
+    landmarker = await loadHandLandmarker();
+    modelState = "ready";
+  } catch (error) {
+    console.error(error);
+    modelState = "failed";
   }
-  frameCtx.drawImage(video, 0, 0, width, height);
-  return frameCtx.getImageData(0, 0, width, height);
 }
 
-function updateReadout(): void {
-  angleOutput.textContent = tracker.angle === null ? "--" : `${tracker.angle.toFixed(1)}°`;
-  const lost = tapeNames.filter((name) => settings.colors[name] && !tracker.position(name));
-  trackingText.classList.toggle("lost", lost.length > 0);
-  if (lost.length === 2) trackingText.textContent = "Both tapes lost";
-  else if (lost.length === 1) trackingText.textContent = `Lost the ${tapeTitle[lost[0]]} tape`;
-  else trackingText.textContent = nextUnsampled() ? "Waiting for tape colors" : "Tracking both tapes";
+function updateReadout(now: number): void {
+  const wobble = (value: number | null) => (value === null ? "" : `wobble ${value.toFixed(1)}°`);
+  bowAngleText.textContent = formatAngle(tracker.bowAngle);
+  bowWobbleText.textContent = wobble(bowWobble.update(tracker.bowAngle, now));
+  knuckleAngleText.textContent = formatAngle(tracker.knuckleAngle);
+  knuckleWobbleText.textContent = wobble(knuckleWobble.update(tracker.knuckleAngle, now));
+  trackingText.textContent = describeTracking();
+  trackingText.classList.toggle("lost", modelState === "failed" || (landmarker !== null && tracker.state === "lost"));
 }
 
-function nextUnsampled(): TapeName | null {
-  return tapeNames.find((name) => !settings.colors[name]) ?? null;
+function formatAngle(angle: number | null): string {
+  return angle === null ? "--" : `${angle.toFixed(1)}°`;
 }
 
-function setSampling(name: TapeName | null): void {
-  sampling = name;
-  canvas.classList.toggle("sampling", name !== null);
-  prompt.hidden = name === null;
-  if (name) prompt.textContent = `Click the ${tapeTitle[name]} tape in the video`;
-  showColors();
-}
-
-function showColors(): void {
-  for (const name of tapeNames) {
-    const color = settings.colors[name];
-    swatches[name].style.background = color ? `rgb(${color.join(" ")})` : "";
-    swatches[name].style.borderColor = markerCss(name);
-    const cancels = sampling === name && color;
-    sampleButtons[name].textContent = cancels ? "Cancel" : color ? "Redo" : "Sample";
+function describeTracking(): string {
+  if (modelState === "failed") {
+    return "Hand tracking could not load. Check your internet connection, then reload the page.";
   }
-  colorWarning.textContent = describeColorProblem();
-  colorWarning.hidden = colorWarning.textContent === "";
+  if (!landmarker) return "Loading hand tracking...";
+  const side = config.hand.side.toLowerCase();
+  if (tracker.state === "lost") return `Lost your ${side} hand`;
+  if (tracker.state === "near") return "Hand is at the contact point, holding the angle";
+  return `Tracking your ${side} hand`;
 }
 
-function describeColorProblem(): string {
-  const hand = settings.colors.hand && rgbToHsv(...settings.colors.hand);
-  const far = settings.colors.far && rgbToHsv(...settings.colors.far);
-  if (hand && far && colorDistance(hand, far) <= 1) {
-    return "The two colors are very similar, so the ends may get mixed up.";
-  }
-  if ((hand && isGray(hand)) || (far && isGray(far))) {
-    return "A sampled color is nearly gray, so other things may match it. Try redoing it.";
-  }
-  return "";
+function setSettingContact(on: boolean): void {
+  settingContact = on;
+  canvas.classList.toggle("picking", on);
+  prompt.hidden = !on;
+  contactButton.textContent = on && settings.contact ? "Cancel" : "Move contact point";
+  // Before the first click there is nothing to move or cancel.
+  contactButton.hidden = !settings.contact;
 }
 
 function onVideoClick(event: MouseEvent): void {
-  if (!sampling || !lastFrame) return;
+  if (!settingContact) return;
   const page = { x: event.clientX, y: event.clientY };
   const spot = pageToImage(page, canvas.getBoundingClientRect(), canvas);
   if (!spot) return;
-  const x = Math.floor(spot.x * lastFrame.width);
-  const y = Math.floor(spot.y * lastFrame.height);
-  const color = sampleColor(lastFrame, x, y, config.tracking.sampleRadiusPx);
-  settings.colors[sampling] = color;
+  settings.contact = spot;
   saveSettings(settings);
-  tracker.setColor(sampling, color, { x, y }, performance.now());
-  setSampling(nextUnsampled());
+  applyContact();
+  setSettingContact(false);
+}
+
+/** Gives the tracker the contact point in its own units, image widths. */
+function applyContact(): void {
+  const { contact } = settings;
+  if (contact) tracker.setContact({ x: contact.x, y: (contact.y * canvas.height) / canvas.width });
 }
 
 /** Calls onFrame once per new camera frame. */
@@ -243,14 +233,15 @@ cameraSelect.addEventListener("change", () => {
   void start(cameraSelect.value);
 });
 canvas.addEventListener("click", onVideoClick);
-for (const name of tapeNames) {
-  const color = settings.colors[name];
-  if (color) tracker.setColor(name, color, null, 0);
-  // Pressing Redo a second time cancels it.
-  sampleButtons[name].addEventListener("click", () => {
-    setSampling(sampling === name ? nextUnsampled() : name);
-  });
-}
+contactButton.addEventListener("click", () => setSettingContact(!settingContact));
+lengthSlider.min = String(config.bow.minLength);
+lengthSlider.max = String(config.bow.maxLength);
+lengthSlider.step = String(config.bow.lengthStep);
+lengthSlider.value = String(settings.bowLength);
+lengthSlider.addEventListener("input", () => {
+  settings.bowLength = lengthSlider.valueAsNumber;
+  saveSettings(settings);
+});
 navigator.mediaDevices?.addEventListener("devicechange", () => {
   // Before the first start, camera names are not available yet.
   if (!cameraPicker.hidden) void refreshCameraList();
