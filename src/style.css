@@ -1,0 +1,53 @@
+* {
+  box-sizing: border-box;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  height: 100vh;
+  overflow: hidden;
+  background: #111;
+  color: #eee;
+  font: 16px/1.4 system-ui, sans-serif;
+}
+
+#view {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+#controls,
+#stats {
+  position: fixed;
+  top: 12px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 70%);
+}
+
+#controls {
+  left: 12px;
+}
+
+#stats {
+  right: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+button,
+select {
+  font: inherit;
+}
+
+#message {
+  position: fixed;
+  inset: 50% 24px auto;
+  margin: 0;
+  text-align: center;
+}
