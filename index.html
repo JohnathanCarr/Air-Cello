@@ -18,21 +18,20 @@
     </div>
     <output id="stats" hidden></output>
     <section id="bow" hidden>
-      <div class="reading">
-        <span class="name">Bow line</span>
-        <span class="angle" id="bow-angle"></span>
-        <span class="wobble" id="bow-wobble"></span>
-      </div>
-      <div class="reading">
-        <span class="name">Knuckles</span>
-        <span class="angle" id="knuckle-angle"></span>
-        <span class="wobble" id="knuckle-wobble"></span>
-      </div>
       <p id="tracking"></p>
-      <button id="set-contact" type="button" hidden></button>
-      <label>Bow length <input id="bow-length" type="range" /></label>
+      <button id="calibrate" type="button"></button>
+      <div>
+        Redo one string
+        <div id="redo"></div>
+      </div>
+      <p id="path-warning" hidden></p>
+      <label class="slider">Bow length <input id="bow-length" type="range" /></label>
+      <label><input id="flip-tilt" type="checkbox" /> Flip bow tilt</label>
     </section>
-    <p id="prompt" role="status" hidden>Click where the bow crosses the strings</p>
+    <div id="top">
+      <output id="string"></output>
+      <p id="prompt" role="status" hidden></p>
+    </div>
     <p id="message" role="status"></p>
     <script type="module" src="/src/main.ts"></script>
   </body>

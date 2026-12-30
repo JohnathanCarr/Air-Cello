@@ -1,11 +1,13 @@
 import type { HandLandmarker } from "@mediapipe/tasks-vision";
-import { BowTracker, WobbleMeter, type Hand } from "./bow-tracker";
+import { bowTilt, easeToward } from "./bow";
+import { Calibrator } from "./calibrator";
 import { describeCameraError, listCameras, openCamera, stopCamera } from "./camera";
 import { config } from "./config";
-import { pageToImage } from "./geometry";
 import { findHands, loadHandLandmarker } from "./hand-landmarker";
+import { HandTracker, type Hand } from "./hand-tracker";
 import { drawOverlay } from "./overlay";
 import { loadSettings, saveSettings } from "./settings";
+import { completePaths, findPathProblems, pickString, stringNames, type StringName } from "./strings";
 
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 
@@ -16,13 +18,13 @@ const cameraSelect = element<HTMLSelectElement>("camera");
 const stats = element<HTMLOutputElement>("stats");
 const message = element<HTMLParagraphElement>("message");
 const bowPanel = element("bow");
-const bowAngleText = element("bow-angle");
-const bowWobbleText = element("bow-wobble");
-const knuckleAngleText = element("knuckle-angle");
-const knuckleWobbleText = element("knuckle-wobble");
 const trackingText = element<HTMLParagraphElement>("tracking");
-const contactButton = element<HTMLButtonElement>("set-contact");
+const calibrateButton = element<HTMLButtonElement>("calibrate");
+const redoButtons = element("redo");
+const pathWarning = element("path-warning");
+const flipCheckbox = element<HTMLInputElement>("flip-tilt");
 const lengthSlider = element<HTMLInputElement>("bow-length");
+const stringText = element<HTMLOutputElement>("string");
 const prompt = element<HTMLParagraphElement>("prompt");
 const ctx = canvas.getContext("2d")!;
 
@@ -37,14 +39,19 @@ let startCount = 0;
 let frameTimes: number[] = [];
 
 const settings = loadSettings();
-const tracker = new BowTracker();
-const bowWobble = new WobbleMeter();
-const knuckleWobble = new WobbleMeter();
+const tracker = new HandTracker();
+const calibrator = new Calibrator((name, path) => {
+  settings.paths[name] = path;
+  saveSettings(settings);
+  currentString = null;
+  showCalibration();
+});
+let currentString: StringName | null = null;
+// The tilt the bow is drawn at now. It trails behind the current string's tilt. Null when not drawn.
+let drawnTilt: number | null = null;
+let lastFrameTime = 0;
 let landmarker: HandLandmarker | null = null;
 let modelState: "unloaded" | "loading" | "ready" | "failed" = "unloaded";
-// While true, the next click on the video sets the contact point.
-let settingContact = false;
-
 /** With `orAny`, falls back to any camera when that one is not available. */
 async function start(deviceId?: string, orAny = false): Promise<void> {
   const thisStart = ++startCount;
@@ -71,7 +78,6 @@ async function start(deviceId?: string, orAny = false): Promise<void> {
     message.textContent = "";
     stats.hidden = false;
     bowPanel.hidden = false;
-    setSettingContact(!settings.contact);
     await refreshCameraList();
   } catch (error) {
     if (thisStart === startCount) fail(describeCameraError(error));
@@ -85,8 +91,12 @@ function stop(): void {
   frameTimes = [];
   stats.hidden = true;
   bowPanel.hidden = true;
-  setSettingContact(false);
+  calibrator.cancel();
   tracker.reset();
+  currentString = null;
+  drawnTilt = null;
+  stringText.textContent = "";
+  prompt.hidden = true;
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 }
 
@@ -115,20 +125,37 @@ function onFrame(): void {
   if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
     canvas.width = video.videoWidth;
     canvas.height = video.videoHeight;
-    applyContact();
   }
   let hands: Hand[] = [];
   if (landmarker) {
     hands = findHands(landmarker, video, now);
     tracker.update(hands, now);
+    // Only frames where the hand was really seen count toward a path.
+    calibrator.update(tracker.seen && tracker.position, now);
   }
+  updateString(now);
 
   // Mirror the drawing only. The video itself stays unmirrored.
   ctx.setTransform(-1, 0, 0, 1, canvas.width, 0);
   ctx.drawImage(video, 0, 0);
   ctx.setTransform(1, 0, 0, 1, 0, 0);
-  drawOverlay(ctx, tracker, hands, settings.bowLength);
-  updateReadout(now);
+  const { paths, bowLength } = settings;
+  drawOverlay(ctx, { hands, tracker, paths, bowTilt: drawnTilt, bowLength });
+  updateReadout();
+}
+
+function updateString(now: number): void {
+  const elapsed = now - lastFrameTime;
+  lastFrameTime = now;
+  const paths = completePaths(settings.paths);
+  if (!paths || !tracker.position || calibrator.current) {
+    currentString = null;
+    drawnTilt = null;
+    return;
+  }
+  currentString = pickString(paths, tracker.position, currentString);
+  const target = bowTilt(currentString, settings.flipTilt);
+  drawnTilt = drawnTilt === null ? target : easeToward(drawnTilt, target, elapsed, config.bow.tiltEaseMs);
 }
 
 async function loadModel(): Promise<void> {
@@ -143,18 +170,41 @@ async function loadModel(): Promise<void> {
   }
 }
 
-function updateReadout(now: number): void {
-  const wobble = (value: number | null) => (value === null ? "" : `wobble ${value.toFixed(1)}°`);
-  bowAngleText.textContent = formatAngle(tracker.bowAngle);
-  bowWobbleText.textContent = wobble(bowWobble.update(tracker.bowAngle, now));
-  knuckleAngleText.textContent = formatAngle(tracker.knuckleAngle);
-  knuckleWobbleText.textContent = wobble(knuckleWobble.update(tracker.knuckleAngle, now));
+function updateReadout(): void {
+  const shown = calibrator.current ?? currentString;
+  stringText.textContent = shown ?? "";
+  stringText.style.color = shown ? config.overlay.stringColors[shown] : "";
+  prompt.textContent = describeStep();
+  prompt.hidden = prompt.textContent === "";
+  calibrateButton.textContent = calibrator.current ? "Cancel calibration" : "Calibrate all strings";
+  calibrateButton.disabled = !landmarker;
+  for (const button of redoButtons.querySelectorAll("button")) {
+    button.disabled = !landmarker || calibrator.current !== null;
+  }
   trackingText.textContent = describeTracking();
-  trackingText.classList.toggle("lost", modelState === "failed" || (landmarker !== null && tracker.state === "lost"));
+  trackingText.classList.toggle("lost", modelState === "failed" || (landmarker !== null && !tracker.position));
 }
 
-function formatAngle(angle: number | null): string {
-  return angle === null ? "--" : `${angle.toFixed(1)}°`;
+function describeStep(): string {
+  if (!landmarker) return "";
+  if (!calibrator.current) {
+    return completePaths(settings.paths) ? "" : "Calibrate all four strings to begin";
+  }
+  if (calibrator.phase === "ready" && !tracker.position) return "Show your bow hand to continue";
+  const seconds = Math.ceil(calibrator.remainingMs / 1000);
+  if (calibrator.phase === "stroke") return `Play one slow full stroke now: ${seconds}`;
+  const problem = calibrator.retrying ? "That stroke was too short or the hand was lost. " : "";
+  return `${problem}Get ready on the ${calibrator.current} string: ${seconds}`;
+}
+
+/** Updates the parts of the panel that depend on the saved paths. */
+function showCalibration(): void {
+  for (const button of redoButtons.querySelectorAll("button")) {
+    const name = button.dataset.string as StringName;
+    button.classList.toggle("done", settings.paths[name] !== undefined);
+  }
+  pathWarning.textContent = findPathProblems(settings.paths).join(" ");
+  pathWarning.hidden = pathWarning.textContent === "";
 }
 
 function describeTracking(): string {
@@ -162,36 +212,8 @@ function describeTracking(): string {
     return "Hand tracking could not load. Check your internet connection, then reload the page.";
   }
   if (!landmarker) return "Loading hand tracking...";
-  const side = config.hand.side.toLowerCase();
-  if (tracker.state === "lost") return `Lost your ${side} hand`;
-  if (tracker.state === "near") return "Hand is at the contact point, holding the angle";
-  return `Tracking your ${side} hand`;
-}
-
-function setSettingContact(on: boolean): void {
-  settingContact = on;
-  canvas.classList.toggle("picking", on);
-  prompt.hidden = !on;
-  contactButton.textContent = on && settings.contact ? "Cancel" : "Move contact point";
-  // Before the first click there is nothing to move or cancel.
-  contactButton.hidden = !settings.contact;
-}
-
-function onVideoClick(event: MouseEvent): void {
-  if (!settingContact) return;
-  const page = { x: event.clientX, y: event.clientY };
-  const spot = pageToImage(page, canvas.getBoundingClientRect(), canvas);
-  if (!spot) return;
-  settings.contact = spot;
-  saveSettings(settings);
-  applyContact();
-  setSettingContact(false);
-}
-
-/** Gives the tracker the contact point in its own units, image widths. */
-function applyContact(): void {
-  const { contact } = settings;
-  if (contact) tracker.setContact({ x: contact.x, y: (contact.y * canvas.height) / canvas.width });
+  if (tracker.position) return "Tracking your bow hand";
+  return `Lost your bow hand. Show your ${config.hand.side.toLowerCase()} hand.`;
 }
 
 /** Calls onFrame once per new camera frame. */
@@ -232,8 +254,25 @@ cameraSelect.addEventListener("change", () => {
   saveSettings(settings);
   void start(cameraSelect.value);
 });
-canvas.addEventListener("click", onVideoClick);
-contactButton.addEventListener("click", () => setSettingContact(!settingContact));
+calibrateButton.addEventListener("click", () => {
+  if (calibrator.current) calibrator.cancel();
+  else calibrator.start(stringNames, performance.now());
+});
+for (const name of stringNames) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = name;
+  button.dataset.string = name;
+  button.style.color = config.overlay.stringColors[name];
+  button.addEventListener("click", () => calibrator.start([name], performance.now()));
+  redoButtons.append(button);
+}
+showCalibration();
+flipCheckbox.checked = settings.flipTilt;
+flipCheckbox.addEventListener("change", () => {
+  settings.flipTilt = flipCheckbox.checked;
+  saveSettings(settings);
+});
 lengthSlider.min = String(config.bow.minLength);
 lengthSlider.max = String(config.bow.maxLength);
 lengthSlider.step = String(config.bow.lengthStep);

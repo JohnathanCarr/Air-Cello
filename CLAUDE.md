@@ -1,6 +1,6 @@
 # Air Cello
 
-A browser app that lets a seated player bow a virtual cello in front of a webcam. Four cello strings appear at a fixed place in front of the player. The app follows the player's right hand and draws a full-length bow line from it through a fixed contact point on the strings. The bow's angle decides which open string sounds.
+A browser app that lets a seated player bow a virtual cello in front of a webcam. Four cello strings appear at a fixed place in front of the player. The app follows the player's right hand and draws a full-length bow from it. Each string has its own calibrated hand path, and the path nearest the hand decides which open string sounds.
 
 The user is a cellist. Trust their judgment on how the instrument should look, feel and sound, and ask them when playing technique matters.
 
@@ -19,8 +19,8 @@ The user is a cellist. Trust their judgment on how the instrument should look, f
 
 In:
 - Cello strings locked in place, each its own color
-- Bow line from the right hand through a contact point
-- Four open strings chosen by bow angle
+- Bow drawn from the right hand, at a fixed tilt per string
+- Four open strings chosen by the nearest calibrated hand path
 - Volume from bow speed
 
 Out (do not build or prepare for these unless asked):
@@ -34,7 +34,7 @@ Out (do not build or prepare for these unless asked):
 - Web Audio for sound
 - `@mediapipe/tasks-vision` Hand Landmarker for the bow hand, on every frame
 - `@mediapipe/tasks-vision` Pose Landmarker, used only during cello placement
-- Vitest for the pure math (angle, zones, scale, bow speed)
+- Vitest for the pure math (paths, string picking, tilt, scale, bow speed)
 - Everything runs in the browser. Video never leaves the device. The hand model (about 8 MB) is fetched from Google at startup, and MediaPipe sends Google usage and performance metrics, but no video.
 - Chrome on macOS is the main target. The camera needs `localhost` or HTTPS.
 
@@ -54,50 +54,54 @@ At true scale, neighboring strings are only about 4 px apart at the nut on a 720
 
 - Do all tracking math in unmirrored camera coordinates. Mirror only when drawing.
 - In the mirrored view, the strings run **A, D, G, C from left to right**. C is on the player's right, the bow-arm side. Confirm this with the user on screen.
-- Tracking positions are in image widths on both axes, so angles are not stretched by the shape of the image.
-- Bow angle runs from the hand point to the contact point. 0 is level and points to the player's left. Raising the contact end makes it positive.
+- Tracking positions are in image widths on both axes, so slopes are not stretched by the shape of the image.
+- Bow tilt 0 is level and points to the player's left. Positive raises the far end.
 - Hand Landmarker's "Left" and "Right" mean the player's own hands only if the image is unmirrored. A mirrored image swaps them.
 
-## Known problem: the bow angle looks smaller than it is
+## Known problem: the bow angle cannot be measured directly
 
-Neighboring strings are roughly 13 degrees of bow tilt apart on a real cello. The bow pivots around the strings, so from a level front camera much of that turns into depth. Rough estimates, assuming the strings lean about 60 degrees from the floor:
+Tried on the user's webcam and dropped. Do not bring these back without asking:
+- Colored tape on a stick (branch `stage-1-bow-test`): the tapes got lost even during slow angle changes.
+- Angle from the hand to a fixed contact point: on a level stroke it swung from -87 to -25 degrees as the hand passed above the point.
+- Angle of the knuckle line: too noisy.
 
-- Level camera: about 6 to 7 degrees between strings
-- Low camera tilted up about 20 degrees: about 10 degrees
-
-So:
-- Never hardcode string angles. Always use the calibrated ones.
-- The camera should sit near knee height or lower, tilted up, with the knees, shoulders and whole stick in view.
+Hand position does track well. So:
+- Pick the string from where the hand is, compared with calibrated paths. Never hardcode string positions.
+- The drawn bow tilt is only for looks. It follows the picked string and never decides it.
+- Hand paths come together near the strings, so the strings are hardest to tell apart when the hand is close to them.
+- The camera must not move after calibration. It should sit near knee height or lower, tilted up, with the knees, shoulders and the bow hand's whole stroke in view.
 
 ## How it works
 
 Setup, once:
-1. The user clicks the video once to set the contact point, where the bow crosses the strings. It is remembered after a reload.
-2. Set the scale in px per mm. The tape used to give this, so **stage 2 needs a new way to measure it: decide with the user**. Until then, bow length is a rough slider.
+1. The user plays one slow full stroke on A, D, G, then C. Fit a line to each stroke (hand height against horizontal position) and save it. One string can be redone.
+2. Set the scale in px per mm. There is no measured object in view, so **stage 2 needs a new way to measure it: decide with the user**. Until then, bow length is a rough slider.
 3. Pose Landmarker finds shoulders and knees. Place the cello, let the user nudge it, lock it, then stop pose tracking.
-4. The user holds the bow on A, D, G and C for about one second each. Store the median angle of each.
 
 Every camera frame:
-1. Find the hands with Hand Landmarker and pick the right one.
+1. Find the hands with Hand Landmarker and follow the bow hand.
 2. Hand point = average of the wrist and the four finger knuckles. Smooth it with a One Euro filter.
-3. Compute the angle from the hand point through the contact point.
-4. Pick the string from the angle.
+3. Pick the string whose path is nearest the hand.
+4. Ease the drawn bow toward that string's tilt.
 5. Compute bow speed.
 6. Draw, and update the sound.
 
 ### Tracking details
 - Use `requestVideoFrameCallback`, with a fallback to `requestAnimationFrame`.
 - Ask the camera for 60 fps ideal and 24 fps minimum. Some webcams otherwise choose an HD mode at 10 fps. Fall back if the camera refuses.
-- Look for two hands, so the left one can be recognized and ignored. Label both on screen.
-- If two hands are labeled right, use the one nearest the last position.
+- Look for two hands. Use the left/right label only to find the bow hand at first or after a real loss, because it sometimes flips.
+- Once found, follow the nearest hand whatever its label. Ignore hands too far from the last position (start: 0.15 image widths).
 - If the hand is lost, hold the last position briefly (start: 150 ms), then mark the bow as lost and fade the sound.
-- When the hand is very close to the contact point (start: 0.08 image widths), hold the last angle. Up close, a tiny movement swings the line a long way.
-- Stage 1 also shows the angle of the knuckle line, pinky to index so it points the same way as the bow. It gets the same smoothing, so the user can compare which is steadier. Keep only the better one afterwards.
+
+### Calibration
+- It is timed, so the user does not have to click between strings (start: 4 s to get ready, 5 s to play). The countdown waits while the hand is out of view.
+- If a stroke is too short or has too few frames, ask for the same string again.
+- Warn if two paths are too close to tell apart over more than half the stroke, or if they are not in the order A, D, G, C (either direction).
 
 ### Picking the string
-- The cutoffs are the midpoints between neighboring calibrated angles.
-- Add a dead zone: change strings only once the angle passes a cutoff by a margin (start: 15% of the gap between those two strings).
-- If the four calibrated angles are not in order A, D, G, C (either direction), or two are too close to separate, say so on screen and ask for a new calibration.
+- Compare the hand's height with each path at the hand's horizontal position. The nearest path wins.
+- Add a dead zone: change strings only once the hand passes the midpoint between two paths by a margin (start: 15% of the gap).
+- Where the current and nearest paths are too close to separate (start: 0.012 image widths), or past the point where they cross, keep the current string.
 
 ### Placing the cello
 - The bridge starts near the midpoint between the knees, slightly above it.
@@ -106,8 +110,9 @@ Every camera frame:
 - Once locked, the cello never follows the body.
 
 ### Bow line and speed
-- The line starts at the hand point and runs 715 mm (scaled) through the contact point.
-- Speed is the hand's movement along the bow line, in mm/s. Movement across it does not count.
+- The bow starts at the hand point and runs 715 mm (scaled) toward the player's left.
+- Its tilt is fixed per string: A, D, G, C spread evenly over 25 degrees (start). The user can flip the direction. It eases between tilts.
+- Speed is the hand's movement along the current string's path, in mm/s. Movement across it does not count.
 - Start: silent below 30 mm/s, full volume at 800 mm/s.
 - Sound plays only while the bow line crosses the strings in the bowing area above the bridge.
 
@@ -123,7 +128,7 @@ Every camera frame:
 **0. Setup.** Vite project, webcam on a canvas, mirrored view, fps counter.
 Pass: smooth video on localhost.
 
-**1. Bow test.** Click-to-set contact point, right-hand tracking, live angle readout, four-string calibration, on-screen string name.
+**1. Bow test.** Right-hand tracking, four-string path calibration, string picking, bow drawn at the string's tilt, large on-screen string name.
 Also build:
 - A string call test: the app calls 40 random strings, gives two seconds each, and scores them.
 - A replay mode that runs the tracker on a recorded video file, so tuning is repeatable.
@@ -144,13 +149,10 @@ Pass: someone else can open the link and play.
 
 ## If stage 1 fails
 
-Tape tracking was tried first (branch `stage-1-bow-test`) and dropped: on the user's webcam the tapes got lost even during slow angle changes.
-
-If hand tracking fails too, report the measured angle for each string and how much each one wobbles. Then try these in order, one at a time:
-1. Lower the camera and tilt it up. Improve the lighting, since dim light means more motion blur.
-2. Pick the string by hand height instead of bow angle.
-3. Use the knuckle-line angle, if the comparison showed it is steadier.
-4. Use a phone as the bow and read its motion sensors.
+See "Known problem" for what was already tried. If hand paths fail too, report which strings get mixed up, and where in the stroke. Then try these in order, one at a time:
+1. Lower the camera and tilt it up, so the paths spread further apart. Improve the lighting, since dim light means more motion blur.
+2. Fit a curve instead of a line, if the strokes are clearly bent.
+3. Use a phone as the bow and read its motion sensors.
 
 Stages 2 to 5 stay mostly the same with any of these.
 

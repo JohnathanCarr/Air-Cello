@@ -1,13 +1,25 @@
-import { handPoint, type BowTracker, type Hand } from "./bow-tracker";
 import { config } from "./config";
 import { pointAlong, type Point } from "./geometry";
+import { handPoint, type Hand, type HandTracker } from "./hand-tracker";
+import { heightAt, stringNames, type Paths } from "./strings";
 
 type Context = CanvasRenderingContext2D;
 
 const { overlay } = config;
 
-/** Draws the hands, contact point and bow line, mirrored to match the video. */
-export function drawOverlay(ctx: Context, tracker: BowTracker, hands: Hand[], bowLength: number): void {
+export interface Scene {
+  hands: Hand[];
+  tracker: HandTracker;
+  paths: Paths;
+  /** In degrees. Null draws no bow. */
+  bowTilt: number | null;
+  /** In image widths. */
+  bowLength: number;
+}
+
+/** Draws the paths, hands and bow, mirrored to match the video. */
+export function drawOverlay(ctx: Context, scene: Scene): void {
+  const { hands, tracker, paths, bowTilt, bowLength } = scene;
   const { width } = ctx.canvas;
   // Mirrors each point instead of the canvas, so that text stays readable.
   const toView = (point: Point): Point => ({ x: (1 - point.x) * width, y: point.y * width });
@@ -15,37 +27,43 @@ export function drawOverlay(ctx: Context, tracker: BowTracker, hands: Hand[], bo
   ctx.font = overlay.font;
   ctx.textAlign = "center";
 
+  ctx.globalAlpha = overlay.pathOpacity;
+  for (const name of stringNames) {
+    const path = paths[name];
+    if (!path) continue;
+    const from = toView({ x: path.minX, y: heightAt(path, path.minX) });
+    const to = toView({ x: path.maxX, y: heightAt(path, path.maxX) });
+    line(ctx, from, to, overlay.stringColors[name]);
+    label(ctx, name, { x: from.x + 24, y: from.y + 10 }, overlay.stringColors[name]);
+  }
+  ctx.globalAlpha = 1;
+
   for (const hand of hands) {
     const used = hand === tracker.seen;
     const color = used ? overlay.handColor : overlay.otherHandColor;
     for (const point of hand.points) dot(ctx, toView(point), 4, color);
     const lowest = Math.max(...hand.points.map((point) => point.y));
-    const label = toView({ x: handPoint(hand.points).x, y: lowest });
-    const text = `${hand.side} hand${used ? "" : " (ignored)"}`;
-    // A dark outline keeps the label readable on any background.
-    ctx.strokeStyle = "black";
-    ctx.lineWidth = overlay.lineWidth * 2;
-    ctx.strokeText(text, label.x, label.y + 40);
-    ctx.fillStyle = color;
-    ctx.fillText(text, label.x, label.y + 40);
+    const below = toView({ x: handPoint(hand.points).x, y: lowest });
+    // Shows the model's label too, so that a flip can be seen.
+    const text = used ? `Bow hand (${hand.side})` : `Ignored (${hand.side})`;
+    label(ctx, text, { x: below.x, y: below.y + 40 }, color);
   }
 
-  if (tracker.knuckles) {
-    line(ctx, toView(tracker.knuckles.pinky), toView(tracker.knuckles.index), overlay.knuckleColor);
+  if (!tracker.position) return;
+  if (bowTilt !== null) {
+    const tip = pointAlong(tracker.position, bowTilt, bowLength);
+    line(ctx, toView(tracker.position), toView(tip), overlay.bowColor);
   }
-  if (tracker.hand && tracker.bowAngle !== null) {
-    const end = pointAlong(tracker.hand, tracker.bowAngle, bowLength);
-    line(ctx, toView(tracker.hand), toView(end), overlay.bowColor);
-  }
-  if (tracker.hand) dot(ctx, toView(tracker.hand), overlay.markerRadius, overlay.handColor);
-  if (tracker.contact) {
-    const { x, y } = toView(tracker.contact);
-    ctx.strokeStyle = overlay.contactColor;
-    ctx.lineWidth = overlay.lineWidth;
-    ctx.beginPath();
-    ctx.arc(x, y, overlay.markerRadius, 0, 2 * Math.PI);
-    ctx.stroke();
-  }
+  dot(ctx, toView(tracker.position), overlay.markerRadius, overlay.handColor);
+}
+
+function label(ctx: Context, text: string, { x, y }: Point, color: string): void {
+  // A dark outline keeps the label readable on any background.
+  ctx.strokeStyle = "black";
+  ctx.lineWidth = overlay.lineWidth * 2;
+  ctx.strokeText(text, x, y);
+  ctx.fillStyle = color;
+  ctx.fillText(text, x, y);
 }
 
 function dot(ctx: Context, { x, y }: Point, radius: number, color: string): void {

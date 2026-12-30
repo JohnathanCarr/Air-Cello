@@ -1,7 +1,7 @@
 import { HandLandmarker } from "@mediapipe/tasks-vision";
 import wasmLoaderPath from "@mediapipe/tasks-vision/vision_wasm_internal.js?url";
 import wasmBinaryPath from "@mediapipe/tasks-vision/vision_wasm_internal.wasm?url";
-import type { Hand } from "./bow-tracker";
+import type { Hand } from "./hand-tracker";
 import { config } from "./config";
 
 /** Loads the hand model. The video is processed in the browser and never sent anywhere. */

@@ -52,10 +52,6 @@ select {
   text-align: center;
 }
 
-#view.picking {
-  cursor: crosshair;
-}
-
 #bow {
   position: fixed;
   left: 12px;
@@ -72,28 +68,32 @@ select {
   margin: 0;
 }
 
-.reading {
+#bow .slider {
   display: grid;
-  grid-template-columns: 1fr auto;
-  align-items: baseline;
 }
 
-.reading .angle {
-  grid-row: span 2;
-  font-size: 40px;
-  line-height: 1.1;
-  font-variant-numeric: tabular-nums;
-}
-
-.reading .wobble {
-  min-height: 1.4em;
-  font-size: 14px;
-  color: #bbb;
-  font-variant-numeric: tabular-nums;
-}
-
-#bow label {
+#redo {
   display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+  margin-top: 4px;
+}
+
+#redo button {
+  border: 1px solid #666;
+  border-radius: 6px;
+  background: transparent;
+  font-weight: 600;
+  opacity: 0.4;
+}
+
+#redo button.done {
+  border-color: currentcolor;
+  opacity: 1;
+}
+
+#path-warning {
+  color: #ffd180;
 }
 
 #tracking.lost {
@@ -101,16 +101,31 @@ select {
   font-weight: 600;
 }
 
-#prompt {
+/* Large, because the player reads it from a distance. */
+#top {
   position: fixed;
-  top: 64px;
+  top: 12px;
   left: 50%;
-  width: max-content;
+  display: grid;
+  justify-items: center;
+  gap: 8px;
   max-width: 90vw;
-  margin: 0;
-  padding: 8px 16px;
-  border-radius: 8px;
-  background: rgb(0 0 0 / 80%);
   transform: translateX(-50%);
   pointer-events: none;
+}
+
+#string {
+  font-size: 160px;
+  font-weight: 700;
+  line-height: 1;
+  text-shadow: 0 0 16px black;
+}
+
+#prompt {
+  margin: 0;
+  padding: 8px 20px;
+  border-radius: 8px;
+  background: rgb(0 0 0 / 80%);
+  font-size: 28px;
+  text-align: center;
 }
