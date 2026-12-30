@@ -17,6 +17,21 @@
       </label>
     </div>
     <output id="stats" hidden></output>
+    <section id="bow" hidden>
+      <p id="tracking"></p>
+      <button id="calibrate" type="button"></button>
+      <div>
+        Redo one string
+        <div id="redo"></div>
+      </div>
+      <p id="path-warning" hidden></p>
+      <label class="slider">Bow length <input id="bow-length" type="range" /></label>
+      <label><input id="flip-tilt" type="checkbox" /> Flip bow tilt</label>
+    </section>
+    <div id="top">
+      <output id="string"></output>
+      <p id="prompt" role="status" hidden></p>
+    </div>
     <p id="message" role="status"></p>
     <script type="module" src="/src/main.ts"></script>
   </body>
